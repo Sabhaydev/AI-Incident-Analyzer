@@ -21,6 +21,8 @@
         <springdoc.version>2.8.13</springdoc.version>
         <tika.version>3.2.3</tika.version>
         <testcontainers.version>1.21.3</testcontainers.version>
+        <!-- CVE-2026-54291: override the Spring Boot managed driver until the parent catches up -->
+        <postgresql.version>42.7.12</postgresql.version>
     </properties>
 
     <dependencies>
