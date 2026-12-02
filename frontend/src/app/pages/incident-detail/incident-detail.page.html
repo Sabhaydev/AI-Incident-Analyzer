@@ -1,0 +1,494 @@
+@if (notFound()) {
+  <div class="page"><div class="card"><div class="empty"><span class="icon">?</span>Incident not found. <a routerLink="/incidents">Back to incidents</a></div></div></div>
+} @else if (incident(); as inc) {
+<div class="page">
+  <!-- ============================================================ header -->
+  <div class="crumbs small muted"><a routerLink="/incidents">Incidents</a> <app-icon name="chevron-right" [size]="12" /> {{ inc.key }}</div>
+
+  <div class="header card" [class]="'header card sev-' + inc.severity.toLowerCase()">
+    <div class="header-main">
+      <div class="row wrap">
+        <app-sev [value]="inc.severity" />
+        <app-status [value]="inc.status" />
+        <span class="chip mono">{{ inc.key }}</span>
+        <span class="chip"><app-icon name="zap" [size]="12" /> {{ inc.ruleLabel }}</span>
+        <button class="btn ghost sm icon" (click)="copyLink()" title="Copy link"><app-icon name="link" [size]="14" /></button>
+      </div>
+      <h1 class="title">{{ inc.title }}</h1>
+      <div class="meta small">
+        <span><app-icon name="clock" [size]="13" /> Started {{ fmt.dateTime(inc.startedAt) }} ({{ fmt.timeAgo(inc.startedAt) }})</span>
+        <span><app-icon name="activity" [size]="13" /> {{ inc.resolvedAt ? 'Lasted' : 'Ongoing for' }} {{ fmt.duration(inc.durationSeconds) }}</span>
+        <span><app-icon name="server" [size]="13" /> {{ inc.affectedServices.length }} services · {{ inc.eventCount }} events</span>
+        <span><app-icon name="target" [size]="13" /> Impact score {{ inc.score }}</span>
+        @if (detail()?.team) { <span><app-icon name="users" [size]="13" /> {{ detail()?.team }}</span> }
+      </div>
+    </div>
+    <div class="header-side">
+      <div class="field">
+        <label>Owner</label>
+        @if (auth.canWrite()) {
+          <div class="row">
+            <select class="select" [ngModel]="inc.assignee?.id ?? ''" (ngModelChange)="assign($event)" aria-label="Assign owner">
+              <option value="">Unassigned</option>
+              @for (p of people(); track p.id) { <option [value]="p.id">{{ p.displayName }}</option> }
+            </select>
+            @if (inc.assignee?.id !== auth.user()?.id) { <button class="btn sm" (click)="assignToMe()">Take it</button> }
+          </div>
+        } @else {
+          <span class="strong">{{ inc.assignee?.displayName ?? 'Unassigned' }}</span>
+        }
+      </div>
+      @if (auth.canWrite()) {
+        <div class="field">
+          <label>Severity</label>
+          <select class="select" [ngModel]="inc.severity" (ngModelChange)="setSeverity($event)" aria-label="Severity">
+            @for (s of severities; track s) { <option [value]="s">{{ s }}</option> }
+          </select>
+        </div>
+      }
+    </div>
+  </div>
+
+  @if (auth.canWrite()) {
+    <div class="action-bar">
+      @for (a of actions(); track a.status) {
+        <button [class]="'btn ' + a.cls" [disabled]="busy()" (click)="startTransition(a.status)"><app-icon [name]="a.icon" [size]="14" /> {{ a.label }}</button>
+      }
+      <div class="grow"></div>
+      <button class="btn" [disabled]="busy() || analysis()?.status === 'PENDING'" (click)="reanalyze()">
+        <app-icon name="sparkles" [size]="14" /> {{ analysis() ? 'Re-run AI analysis' : 'Run AI analysis' }}
+      </button>
+    </div>
+  } @else {
+    <div class="banner info mb-16"><app-icon name="lock" /> You have read-only access. Engineers and admins can change status, assign owners and approve recommendations.</div>
+  }
+
+  @if (inc.status === 'RESOLVED' || inc.status === 'CLOSED') {
+    <div class="banner accent mb-16 resolution">
+      <app-icon name="check" />
+      <div>
+        <div class="strong">Resolution</div>
+        <div>{{ detail()?.resolutionSummary }}</div>
+        @if (detail()?.rootCause) { <div class="small muted mt-8"><span class="strong">Root cause:</span> {{ detail()?.rootCause }}</div> }
+      </div>
+    </div>
+  }
+
+  <div class="layout">
+    <!-- ============================================================ left column -->
+    <div class="stack-lg col-left">
+      <div class="card flush">
+        <div class="tabs">
+          <button [class.active]="tab() === 'timeline'" (click)="tab.set('timeline')"><app-icon name="activity" [size]="14" /> Event timeline <span class="count">{{ events().length }}</span></button>
+          <button [class.active]="tab() === 'evidence'" (click)="tab.set('evidence')"><app-icon name="logs" [size]="14" /> Correlated logs</button>
+          <button [class.active]="tab() === 'activity'" (click)="tab.set('activity')"><app-icon name="message" [size]="14" /> Activity &amp; notes <span class="count">{{ activity().length }}</span></button>
+        </div>
+
+        @switch (tab()) {
+          @case ('timeline') {
+            <div class="card-body">
+              <!-- swimlanes -->
+              <div class="swim">
+                @for (lane of lanes().lanes; track lane.service) {
+                  <div class="lane" [class.origin-lane]="lane.service === origin()?.service">
+                    <div class="lane-label ellipsis" [title]="lane.service">
+                      @if (lane.service === origin()?.service) { <span class="origin-dot" title="Suspected origin"></span> }
+                      {{ lane.service }}
+                    </div>
+                    <div class="lane-track">
+                      @for (p of lane.events; track p.e.id) {
+                        <button class="ev" [class]="'ev ' + p.e.level + (p.e.relation === 'ROOT_CAUSE_CANDIDATE' ? ' root' : '')"
+                                [style.left.%]="p.x" (click)="openEvent(p.e.id)"
+                                [title]="fmt.clock(p.e.timestamp) + ' · ' + p.e.level + ' · ' + p.e.message"></button>
+                      }
+                    </div>
+                  </div>
+                }
+                <div class="ticks">
+                  @for (t of lanes().ticks; track t.x) { <span [style.left.%]="t.x">{{ t.label }}</span> }
+                </div>
+              </div>
+              <div class="legend tiny muted mt-8">
+                <span><i class="ev FATAL"></i>fatal</span><span><i class="ev ERROR"></i>error</span><span><i class="ev WARN"></i>warn</span>
+                <span><i class="ev ERROR root"></i>root-cause candidate</span>
+                <span class="faint">Lanes are ordered by first failure. Click a point to inspect the event.</span>
+              </div>
+
+              <div class="divider"></div>
+              <div class="row between mb-8">
+                <div class="section-title" style="margin: 0">What happened, in order</div>
+                <select class="select sm-select" [ngModel]="relationFilter()" (ngModelChange)="relationFilter.set($event)" aria-label="Filter by relation">
+                  <option value="">All relations</option>
+                  @for (r of relationCounts(); track r[0]) { <option [value]="r[0]">{{ fmt.relationLabel(r[0]) }} ({{ r[1] }})</option> }
+                </select>
+              </div>
+              <ol class="story">
+                @for (g of groups(); track g.key) {
+                  <li [class.root]="g.relation === 'ROOT_CAUSE_CANDIDATE'" (click)="openEvent(g.first.id)">
+                    <span class="when mono">{{ fmt.clock(g.first.timestamp) }}</span>
+                    <span class="marker" [class]="'marker ' + g.first.level"></span>
+                    <div class="grow">
+                      <div class="row wrap">
+                        <span class="strong">{{ g.first.service }}</span>
+                        <span [class]="'level ' + g.first.level">{{ g.first.level }}</span>
+                        @if (g.first.httpStatus) { <span class="chip mono">HTTP {{ g.first.httpStatus }}</span> }
+                        @if (g.relation) { <span [class]="'badge ' + fmt.relationClass(g.relation)">{{ fmt.relationLabel(g.relation) }}</span> }
+                        @if (g.count > 1) { <span class="badge">×{{ g.count }} until {{ fmt.clock(g.last.timestamp) }}</span> }
+                      </div>
+                      <div class="msg">
+                        @if (g.first.exceptionType) { <span class="exc">{{ fmt.shortException(g.first.exceptionType) }}:</span> }
+                        {{ g.first.message }}
+                      </div>
+                    </div>
+                  </li>
+                } @empty {
+                  <li class="empty">No correlated events.</li>
+                }
+              </ol>
+            </div>
+          }
+          @case ('evidence') {
+            <div class="table-wrap evidence-table">
+              <table class="table">
+                <thead><tr><th>Time</th><th>Service</th><th>Level</th><th>Message</th><th>Relation</th></tr></thead>
+                <tbody>
+                  @for (e of filteredEvents(); track e.id) {
+                    <tr class="clickable" [class.selected]="highlightedEvent() === e.id" (click)="openEvent(e.id)">
+                      <td class="mono small nowrap">{{ fmt.clock(e.timestamp) }}</td>
+                      <td class="small nowrap">{{ e.service }}</td>
+                      <td><span [class]="'level ' + e.level">{{ e.level }}</span></td>
+                      <td class="small msg-cell"><div class="ellipsis">{{ e.message }}</div></td>
+                      <td>@if (e.relation) { <span [class]="'badge ' + fmt.relationClass(e.relation)">{{ fmt.relationLabel(e.relation) }}</span> }</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+          @case ('activity') {
+            <div class="card-body">
+              @if (auth.canWrite()) {
+                <div class="stack mb-16">
+                  <textarea class="textarea" [(ngModel)]="newComment" placeholder="Add an investigation note… (what you checked, what you found, next steps)" aria-label="New note"></textarea>
+                  <div class="row"><div class="grow"></div><button class="btn primary sm" [disabled]="!newComment.trim()" (click)="addComment()">Add note</button></div>
+                </div>
+              }
+              @if (comments().length) {
+                <div class="section-title">Notes</div>
+                <div class="stack mb-16">
+                  @for (c of comments(); track c.id) {
+                    <div class="note">
+                      <div class="row between"><span class="strong small">{{ c.author?.displayName ?? 'Unknown' }}</span><span class="tiny muted">{{ fmt.dateTime(c.createdAt) }}</span></div>
+                      <div class="note-body">{{ c.body }}</div>
+                    </div>
+                  }
+                </div>
+              }
+              <div class="section-title">Activity</div>
+              <ul class="feed">
+                @for (a of activity(); track a.id) {
+                  <li>
+                    <span class="feed-icon"><app-icon [name]="activityIcon(a.type)" [size]="13" /></span>
+                    <div class="grow">
+                      <div class="small">
+                        <span class="strong">{{ a.actor ?? 'System' }}</span>
+                        <span class="muted"> · {{ fmt.titleCase(a.type) }}</span>
+                        @if (a.from || a.to) { <span class="muted"> {{ a.from ? a.from + ' → ' : '' }}{{ a.to }}</span> }
+                      </div>
+                      @if (a.message) { <div class="small feed-msg">{{ a.message }}</div> }
+                    </div>
+                    <span class="tiny muted nowrap" [title]="fmt.dateTime(a.at)">{{ fmt.timeAgo(a.at) }}</span>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2><app-icon name="git" /> Affected services</h2>
+          <span class="hint">Highlighted services are part of this incident</span>
+        </div>
+        <div class="card-body">
+          <app-service-graph [nodes]="affectedGraph()?.nodes ?? []" [edges]="affectedGraph()?.edges ?? []"
+                             [highlight]="inc.affectedServices" [origin]="origin()?.service ?? null" [maxHeight]="420" />
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================ right column -->
+    <div class="stack-lg col-right">
+      <!-- AI analysis -->
+      <div class="card ai-card" [class.glow]="analysis()?.status === 'COMPLETED' && !analysis()?.degraded">
+        <div class="card-header">
+          <h2><app-icon name="sparkles" /> AI analysis</h2>
+          @if (analyses().length > 1) {
+            <select class="select sm-select" [ngModel]="analysisIndex()" (ngModelChange)="analysisIndex.set(+$event)" aria-label="Analysis version">
+              @for (a of analyses(); track a.id; let i = $index) { <option [value]="i">{{ i === 0 ? 'Latest' : 'v' + (analyses().length - i) }} · {{ fmt.clock(a.createdAt) }}</option> }
+            </select>
+          }
+        </div>
+        <div class="card-body">
+          @if (!analysis()) {
+            <div class="empty"><span class="icon">✦</span>No analysis yet.@if (auth.canWrite()) { <button class="btn sm primary" (click)="reanalyze()">Analyze now</button> }</div>
+          } @else if (analysis()!.status === 'PENDING') {
+            <div class="pending">
+              <span class="spinner"></span>
+              <div>
+                <div class="strong">Analyzing incident…</div>
+                <div class="small muted">Selecting evidence, retrieving runbooks and asking the model. This usually takes 5–20 seconds.</div>
+              </div>
+            </div>
+            <div class="skeleton mt-12" style="height: 14px; width: 92%"></div>
+            <div class="skeleton mt-8" style="height: 14px; width: 80%"></div>
+            <div class="skeleton mt-8" style="height: 14px; width: 66%"></div>
+          } @else if (analysis()!.status === 'FAILED') {
+            <div class="banner danger"><app-icon name="alert" /> Analysis failed: {{ analysis()!.error }}</div>
+          } @else {
+            @let a = analysis()!;
+            @if (a.degraded) {
+              <div class="banner warn mb-12">
+                <app-icon name="info" />
+                <div><span class="strong">Degraded mode.</span>
+                  {{ a.provider === 'rule-based' ? 'The AI service was unavailable; this is a deterministic analysis from the detection engine.' : 'No LLM is configured; this analysis comes from the offline heuristic engine. Set ANTHROPIC_API_KEY to enable Claude.' }}
+                </div>
+              </div>
+            }
+            @if (a.error && !a.degraded) { <div class="banner info mb-12"><app-icon name="shield" /> {{ a.error }}</div> }
+            @if (a.error && a.degraded && a.provider !== 'rule-based') { <div class="banner info mb-12"><app-icon name="shield" /> {{ a.error }}</div> }
+
+            <p class="summary">{{ a.summary }}</p>
+
+            <div class="rc mt-12">
+              <div class="section-title"><app-icon name="target" [size]="12" /> Probable root cause</div>
+              <p>{{ a.probableRootCause }}</p>
+            </div>
+
+            <div class="conf-row mt-12">
+              <div class="grow">
+                <div class="row between small"><span class="muted">Confidence</span><span class="strong">{{ fmt.pct(a.confidence, 0) }} · {{ confidenceLabel(a.confidence) }}</span></div>
+                <div class="progress mt-8"><span [style.width.%]="(a.confidence ?? 0) * 100"></span></div>
+              </div>
+              @if (a.severity && a.severity !== inc.severity) {
+                <div class="small muted">Suggests <app-sev [value]="a.severity" /></div>
+              }
+            </div>
+
+            @if (a.evidence?.length) {
+              <div class="section-title mt-16">Evidence</div>
+              <ul class="evidence">
+                @for (e of a.evidence; track e.eventId) {
+                  <li (click)="focusEvidence(e.eventId)">
+                    <div class="row wrap tiny">
+                      <span class="strong">{{ e.service }}</span>
+                      @if (e.level) { <span [class]="'level ' + e.level">{{ e.level }}</span> }
+                      <span class="muted mono">{{ fmt.clock(e.timestamp) }}</span>
+                    </div>
+                    <div class="small ev-msg ellipsis">{{ e.message }}</div>
+                    <div class="small muted">{{ e.reason }}</div>
+                  </li>
+                }
+              </ul>
+            }
+
+            @if (a.recommendations?.length) {
+              <div class="section-title mt-16">Recommended actions</div>
+              <ol class="recs">
+                @for (r of a.recommendations; track $index; let i = $index) {
+                  <li>
+                    <div class="row between wrap">
+                      <span [class]="'badge ' + riskClass(r.risk)">{{ r.risk }} risk</span>
+                      @if (r.requiresApproval) {
+                        @switch (r.approval?.status) {
+                          @case ('APPROVED') { <span class="badge ok"><app-icon name="check" [size]="12" /> Approved by {{ r.approval?.by }}</span> }
+                          @case ('REJECTED') { <span class="badge danger"><app-icon name="x" [size]="12" /> Rejected by {{ r.approval?.by }}</span> }
+                          @default { <span class="badge warn"><app-icon name="lock" [size]="12" /> Needs approval</span> }
+                        }
+                      }
+                    </div>
+                    <div class="rec-action">{{ r.action }}</div>
+                    @if (r.rationale) { <div class="small muted">{{ r.rationale }}</div> }
+                    @if (r.sourceIds?.length) {
+                      <div class="row wrap mt-8">
+                        @for (s of r.sourceIds; track s) { <a class="chip clickable" routerLink="/knowledge"><app-icon name="book" [size]="12" /> {{ sourceTitle(s) }}</a> }
+                      </div>
+                    }
+                    @if (r.requiresApproval && (!r.approval || r.approval.status === 'PENDING') && auth.canWrite()) {
+                      <div class="row mt-8">
+                        <button class="btn sm success" (click)="openDecision(i, true, r)"><app-icon name="check" [size]="13" /> Approve</button>
+                        <button class="btn sm" (click)="openDecision(i, false, r)"><app-icon name="x" [size]="13" /> Reject</button>
+                      </div>
+                    }
+                  </li>
+                }
+              </ol>
+            }
+
+            @if (a.alternativeHypotheses?.length) {
+              <div class="section-title mt-16">Alternative hypotheses</div>
+              <ul class="alts small">
+                @for (h of a.alternativeHypotheses; track $index) { <li>{{ h }}</li> }
+              </ul>
+            }
+
+            @if (a.sources?.length) {
+              <div class="section-title mt-16">Knowledge sources</div>
+              <div class="stack">
+                @for (s of a.sources; track s.sourceId) {
+                  <a class="source" routerLink="/knowledge" [queryParams]="{ q: s.title }">
+                    <app-icon name="book" [size]="14" />
+                    <div class="grow"><div class="small strong">{{ s.title }}</div>@if (s.reason) { <div class="tiny muted">{{ s.reason }}</div> }</div>
+                    <app-icon name="external" [size]="13" />
+                  </a>
+                }
+              </div>
+            }
+
+            <div class="provenance tiny muted mt-16">
+              <span><app-icon name="brain" [size]="12" /> {{ a.provider }} / {{ a.model }}</span>
+              <span>prompt {{ a.promptVersion }}</span>
+              @if (a.latencyMs) { <span>{{ (a.latencyMs / 1000).toFixed(1) }}s</span> }
+              @if (a.inputTokens) { <span>{{ a.inputTokens }}→{{ a.outputTokens }} tokens</span> }
+              <span>{{ fmt.timeAgo(a.createdAt) }}</span>
+            </div>
+          }
+        </div>
+      </div>
+
+      <!-- Detection explainability -->
+      <div class="card">
+        <div class="card-header"><h2><app-icon name="activity" /> Why this was raised</h2><span class="hint">confidence {{ fmt.pct(inc.confidence, 0) }}</span></div>
+        <div class="card-body">
+          <p class="small">{{ signals()['explanation'] }}</p>
+          <div class="grid grid-3 mt-12 sig">
+            <div><div class="value">{{ signalNum('errorCount') }}</div><div class="tiny muted">errors</div></div>
+            <div><div class="value">{{ signalNum('http5xxCount') }}</div><div class="tiny muted">HTTP 5xx</div></div>
+            <div><div class="value">{{ signalNum('peakErrorsPerMinute') }}</div><div class="tiny muted">peak / min</div></div>
+          </div>
+          @if (factors().length) {
+            <div class="section-title mt-16">Severity score {{ inc.score }} / 100</div>
+            <div class="factors">
+              @for (f of factors(); track f.name) {
+                <div class="factor">
+                  <div class="row between small"><span>{{ f.name }}</span><span class="strong">+{{ f.points }}</span></div>
+                  <div class="tiny muted">{{ f.detail }}</div>
+                  <div class="progress"><span [style.width.%]="f.points * 4"></span></div>
+                </div>
+              }
+            </div>
+          }
+          @if (origin(); as o) {
+            <div class="section-title mt-16">Suspected origin: {{ o.service }}</div>
+            <ul class="alts small">@for (r of o.reasons; track r) { <li>{{ r }}</li> }</ul>
+          }
+        </div>
+      </div>
+
+      @if (detail()?.similarIncidents?.length) {
+        <div class="card">
+          <div class="card-header"><h2><app-icon name="layers" /> Similar past incidents</h2></div>
+          <div class="card-body stack">
+            @for (s of detail()!.similarIncidents; track s.id) {
+              <a class="source" [routerLink]="['/incidents', s.id]">
+                <app-sev [value]="s.severity" />
+                <div class="grow"><div class="small strong ellipsis">{{ s.title }}</div><div class="tiny muted">{{ s.key }} · {{ fmt.timeAgo(s.startedAt) }}</div></div>
+                <app-status [value]="s.status" />
+              </a>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================ event drawer -->
+@if (selectedEvent(); as e) {
+  <div class="drawer-backdrop" (click)="selectedEvent.set(null)"></div>
+  <aside class="drawer" role="dialog" aria-label="Log event">
+    <header>
+      <div>
+        <div class="row"><span [class]="'level ' + e.level">{{ e.level }}</span><span class="strong">{{ e.service }}</span></div>
+        <div class="tiny muted mono mt-8">{{ fmt.dateTime(e.timestamp) }}</div>
+      </div>
+      <button class="btn ghost icon" (click)="selectedEvent.set(null)" aria-label="Close"><app-icon name="x" /></button>
+    </header>
+    <div class="body stack-lg">
+      <pre class="code">{{ e.message }}</pre>
+      @if (e.stackTrace) { <div><div class="section-title">Stack trace</div><pre class="code">{{ e.stackTrace }}</pre></div> }
+      <dl class="kv">
+        @if (e.exceptionType) { <dt>Exception</dt><dd class="mono">{{ e.exceptionType }}</dd> }
+        @if (e.httpStatus) { <dt>HTTP status</dt><dd>{{ e.httpStatus }}</dd> }
+        @if (e.endpoint) { <dt>Endpoint</dt><dd class="mono">{{ e.endpoint }}</dd> }
+        @if (e.latencyMs) { <dt>Latency</dt><dd>{{ e.latencyMs }} ms</dd> }
+        @if (e.traceId) { <dt>Trace</dt><dd class="mono"><button class="linkish" (click)="viewTrace(e.traceId!)" title="Show every log line in this trace">{{ e.traceId }} <app-icon name="external" [size]="11" /></button></dd> }
+        @if (e.requestId) { <dt>Request</dt><dd class="mono">{{ e.requestId }}</dd> }
+        @if (e.host) { <dt>Host</dt><dd class="mono">{{ e.host }}</dd> }
+        @if (e.container) { <dt>Container</dt><dd class="mono">{{ e.container }}</dd> }
+        <dt>Fingerprint</dt><dd class="mono">{{ e.fingerprint }}</dd>
+        <dt>Event id</dt><dd class="mono">{{ e.eventId }}</dd>
+        @for (m of metaEntries(e.metadata); track m[0]) { <dt>{{ m[0] }}</dt><dd class="mono">{{ m[1] }}</dd> }
+      </dl>
+    </div>
+  </aside>
+}
+
+<!-- ============================================================ modals -->
+@if (transition(); as t) {
+  <div class="modal-backdrop" (click)="transition.set(null)">
+    <div class="modal" (click)="$event.stopPropagation()" role="dialog">
+      <header><h2>{{ t === 'RESOLVED' ? 'Resolve incident' : fmt.titleCase(t) }}</h2></header>
+      <div class="body">
+        @if (t === 'RESOLVED') {
+          <div class="field">
+            <label for="rs">Resolution summary *</label>
+            <textarea id="rs" class="textarea" [(ngModel)]="resolutionSummary" placeholder="What fixed it and how was recovery verified?"></textarea>
+          </div>
+          <div class="field">
+            <label for="rc">Confirmed root cause</label>
+            <textarea id="rc" class="textarea" [(ngModel)]="rootCause"></textarea>
+            <span class="tiny muted">Pre-filled from the AI analysis — edit it to reflect what you confirmed.</span>
+          </div>
+        }
+        <div class="field">
+          <label for="nt">Note (optional)</label>
+          <textarea id="nt" class="textarea" [(ngModel)]="note" placeholder="Context for the timeline"></textarea>
+        </div>
+      </div>
+      <footer>
+        <button class="btn" (click)="transition.set(null)">Cancel</button>
+        <button class="btn primary" [disabled]="busy() || (t === 'RESOLVED' && !resolutionSummary.trim())" (click)="applyTransition(t)">Confirm</button>
+      </footer>
+    </div>
+  </div>
+}
+
+@if (decision(); as d) {
+  <div class="modal-backdrop" (click)="decision.set(null)">
+    <div class="modal" (click)="$event.stopPropagation()" role="dialog">
+      <header><h2>{{ d.approve ? 'Approve recommendation' : 'Reject recommendation' }}</h2></header>
+      <div class="body">
+        <div class="banner warn"><app-icon name="shield" />
+          <div>The platform never executes actions. {{ d.approve ? 'Approving records your sign-off in the incident timeline and audit trail; an engineer still performs the change.' : 'Rejecting records the decision for the post-incident review.' }}</div>
+        </div>
+        <div class="quote">{{ d.rec.action }}</div>
+        <div class="field">
+          <label for="dn">Note (optional)</label>
+          <textarea id="dn" class="textarea" [(ngModel)]="decisionNote" placeholder="Conditions, owner, change ticket…"></textarea>
+        </div>
+      </div>
+      <footer>
+        <button class="btn" (click)="decision.set(null)">Cancel</button>
+        <button [class]="'btn ' + (d.approve ? 'success' : 'danger')" [disabled]="busy()" (click)="confirmDecision()">{{ d.approve ? 'Approve' : 'Reject' }}</button>
+      </footer>
+    </div>
+  </div>
+}
+} @else {
+  <div class="page">
+    <div class="skeleton" style="height: 120px"></div>
+    <div class="grid grid-2 mt-16"><div class="skeleton" style="height: 420px"></div><div class="skeleton" style="height: 420px"></div></div>
+  </div>
+}

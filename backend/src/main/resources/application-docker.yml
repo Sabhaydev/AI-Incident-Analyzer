@@ -1,0 +1,19 @@
+# Container profile: PostgreSQL + pgvector, Redis, Kafka (see docker-compose.yml).
+server:
+  # Behind nginx: use X-Forwarded-* so rate limiting and audit see the real client address.
+  forward-headers-strategy: framework
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:incident_analyzer}
+    username: ${DB_USER:analyzer}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+
+app:
+  vector-store: pgvector
+  kafka:
+    enabled: ${KAFKA_ENABLED:true}
+  redis:
+    enabled: ${REDIS_ENABLED:true}

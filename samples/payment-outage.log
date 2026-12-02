@@ -1,0 +1,11 @@
+2026-10-01 09:12:00.120 INFO [payment-service] POST /payments completed status=200 in 84ms
+2026-10-01 09:12:04.410 WARN [payments-db] duration: 2350 ms  statement: SELECT * FROM payment_intents WHERE status = $1 FOR UPDATE
+2026-10-01 09:12:09.002 ERROR [payments-db] pgbouncer: no more connections allowed (max_client_conn), closing client: pool payments/app exhausted (active=50, waiting=71)
+2026-10-01 09:12:09.880 ERROR [payment-service] Payment authorisation failed status=500
+java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 30000ms
+	at com.zaxxer.hikari.pool.HikariPool.createTimeoutException(HikariPool.java:696)
+	at com.shop.payments.PaymentController.authorise(PaymentController.java:54)
+2026-10-01 09:12:10.115 ERROR [order-service] Order placement failed: payment-service responded 500 status=502
+level=error ts=2026-10-01T09:12:10.500Z service=api-gateway msg="Upstream error: POST /api/orders -> order-service returned 502" status=502 trace_id=4bf92f3577b34da6a3ce929d0e0e4736
+{"timestamp":"2026-10-01T09:12:11.000Z","service":"payment-service","level":"ERROR","message":"Payment authorisation failed: HikariPool-1 - Connection is not available","httpStatus":500,"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","password":"should-be-redacted"}
+this line has no recognisable format and will be quarantined

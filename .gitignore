@@ -1,0 +1,30 @@
+# secrets
+.env
+*.pem
+*.key
+
+# backend
+backend/target/
+backend/data/
+*.iml
+.idea/
+
+# ai-service
+ai-service/.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+
+# Office lock files
+~$*

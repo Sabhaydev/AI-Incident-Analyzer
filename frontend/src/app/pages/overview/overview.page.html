@@ -1,0 +1,215 @@
+<div class="page">
+  <div class="page-header">
+    <div>
+      <h1>Operations overview</h1>
+      <p class="subtitle">Live health of monitored services, active incidents and the analyzer itself.</p>
+    </div>
+    <div class="actions">
+      <div class="segmented" role="tablist" aria-label="Time window">
+        @for (w of windows; track w) {
+          <button [class.active]="window() === w" (click)="setWindow(w)">{{ windowLabel(w) }}</button>
+        }
+      </div>
+    </div>
+  </div>
+
+  <!-- KPI tiles -->
+  <div class="grid grid-6 mb-16">
+    <a class="card stat clickable kpi" routerLink="/incidents" [class.alarm]="(stats()?.active ?? 0) > 0">
+      <span class="label"><app-icon name="alert" [size]="14" /> Active incidents</span>
+      <span class="value">{{ stats()?.active ?? '—' }}</span>
+      <span class="sev-mini">
+        @for (s of severities; track s) {
+          <span [class]="'badge ' + s.toLowerCase()">{{ s }} · {{ stats()?.activeBySeverity?.[s] ?? 0 }}</span>
+        }
+      </span>
+    </a>
+    <div class="card stat">
+      <span class="label"><app-icon name="activity" [size]="14" /> Events / min</span>
+      <span class="value">{{ fmt.compact(metrics()?.ingestion?.eventsPerMinute) }}</span>
+      <span class="delta">{{ fmt.compact(metrics()?.ingestion?.events) }} events in window · {{ metrics()?.ingestion?.quarantined ?? 0 }} quarantined</span>
+    </div>
+    <div class="card stat">
+      <span class="label"><app-icon name="zap" [size]="14" /> Error rate</span>
+      <span class="value" [class.bad]="(metrics()?.ingestion?.errorRate ?? 0) > 0.05">{{ fmt.pct(metrics()?.ingestion?.errorRate, 2) }}</span>
+      <span class="delta">{{ fmt.compact(metrics()?.ingestion?.errors) }} errors · {{ fmt.compact(metrics()?.ingestion?.warnings) }} warnings</span>
+    </div>
+    <div class="card stat">
+      <span class="label"><app-icon name="clock" [size]="14" /> Latency p95</span>
+      <span class="value">{{ metrics()?.latency?.p95Ms ?? '—' }}<small>ms</small></span>
+      <span class="delta">p50 {{ metrics()?.latency?.p50Ms ?? '—' }} ms · p99 {{ metrics()?.latency?.p99Ms ?? '—' }} ms</span>
+    </div>
+    <div class="card stat">
+      <span class="label"><app-icon name="target" [size]="14" /> MTTA / MTTR</span>
+      <span class="value small-value">{{ fmt.duration(stats()?.mttaSeconds) }} <span class="muted">/</span> {{ fmt.duration(stats()?.mttrSeconds) }}</span>
+      <span class="delta">Last 30 days · {{ stats()?.last30Days ?? 0 }} incidents</span>
+    </div>
+    <div class="card stat">
+      <span class="label"><app-icon name="brain" [size]="14" /> AI analysis</span>
+      <span class="value small-value">
+        <span [class]="'badge ' + (metrics()?.ai?.serviceStatus === 'UP' ? 'ok' : 'warn')"><span class="dot"></span>{{ metrics()?.ai?.serviceStatus === 'UP' ? 'Online' : 'Degraded' }}</span>
+      </span>
+      <span class="delta ellipsis" [title]="metrics()?.ai?.model ?? ''">{{ metrics()?.ai?.provider ?? 'rule-based fallback' }} · {{ metrics()?.ai?.analyses24h ?? 0 }} analyses / 24h</span>
+    </div>
+  </div>
+
+  <div class="grid layout-main mb-16">
+    <!-- Volume chart -->
+    <div class="card">
+      <div class="card-header">
+        <h2><app-icon name="activity" /> Event volume &amp; errors</h2>
+        <div class="legend small muted">
+          <span><i style="background: var(--accent)"></i>events</span>
+          <span><i style="background: var(--danger)"></i>errors</span>
+          <span><i style="background: var(--warn)"></i>warnings</span>
+          <span class="faint">· {{ metrics()?.bucketMinutes ?? 1 }}-min buckets</span>
+        </div>
+      </div>
+      <div class="card-body">
+        @if (loaded()) {
+          <app-area-chart [points]="metrics()?.series ?? []" style="--h: 240px" />
+        } @else {
+          <div class="skeleton" style="height: 240px"></div>
+        }
+      </div>
+    </div>
+
+    <!-- Active incidents -->
+    <div class="card flush">
+      <div class="card-header">
+        <h2><app-icon name="alert" /> Active incidents</h2>
+        <a routerLink="/incidents" class="small">View all</a>
+      </div>
+      <div class="card-body">
+        @for (i of active(); track i.id) {
+          <button class="incident-row" (click)="open(i)">
+            <app-sev [value]="i.severity" />
+            <div class="grow">
+              <div class="strong ellipsis">{{ i.title }}</div>
+              <div class="tiny muted">{{ i.key }} · {{ i.affectedServices.length }} services · started {{ fmt.timeAgo(i.startedAt) }}</div>
+            </div>
+            <app-status [value]="i.status" />
+          </button>
+        } @empty {
+          <div class="empty">
+            <span class="icon">✓</span>
+            <span>No active incidents.</span>
+            <span class="small faint">Run a demo scenario to see detection in action.</span>
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+
+  <div class="grid layout-main mb-16">
+    <!-- Service health -->
+    <div class="card">
+      <div class="card-header">
+        <h2><app-icon name="server" /> Service health <span class="muted small">(15 min)</span></h2>
+        <span class="hint">{{ unhealthy() }} of {{ services().length }} need attention</span>
+      </div>
+      <div class="card-body svc-grid">
+        @for (s of sortedServices(); track s.id) {
+          <a class="svc" [routerLink]="['/services']" [queryParams]="{ focus: s.name }" [class]="'svc ' + (s.stats?.health ?? 'IDLE').toLowerCase()">
+            <div class="row between">
+              <span class="strong ellipsis">{{ s.name }}</span>
+              <app-health [value]="s.stats?.health ?? 'IDLE'" />
+            </div>
+            <div class="svc-meta tiny muted">
+              <span>{{ fmt.pct(s.stats?.errorRate, 1) }} err</span>
+              <span>{{ s.stats?.p95LatencyMs ?? '—' }} ms p95</span>
+              <span>{{ fmt.compact(s.stats?.total) }} ev</span>
+            </div>
+          </a>
+        }
+      </div>
+    </div>
+
+    <!-- Demo control -->
+    <div class="card">
+      <div class="card-header">
+        <h2><app-icon name="play" /> Demo scenarios</h2>
+        @if (demo(); as d) {
+          <label class="switch" [title]="auth.canWrite() ? 'Generate steady background traffic' : 'Read-only'">
+            <input type="checkbox" [checked]="d.backgroundTraffic" [disabled]="!auth.canWrite()" (change)="toggleTraffic($any($event.target).checked)" />
+            <span class="track"></span> traffic
+          </label>
+        }
+      </div>
+      <div class="card-body stack">
+        <p class="small muted">Inject realistic outages through the normal ingestion pipeline and watch detection, correlation and AI analysis respond in real time.</p>
+        @for (s of demo()?.scenarios ?? []; track s.id) {
+          <div class="scenario" [class.running]="demo()?.runningScenario === s.id">
+            <div class="grow">
+              <div class="strong small">{{ s.name }}</div>
+              <div class="tiny muted">{{ s.description }}</div>
+            </div>
+            @if (demo()?.runningScenario === s.id) {
+              <span class="badge accent pulse"><span class="dot"></span>running</span>
+            } @else {
+              <button class="btn sm" [disabled]="!auth.canWrite() || !!demo()?.runningScenario || starting() === s.id" (click)="runScenario(s.id)">
+                <app-icon name="play" [size]="12" /> Run
+              </button>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+
+  <div class="grid grid-2">
+    <!-- Recurring errors -->
+    <div class="card flush">
+      <div class="card-header">
+        <h2><app-icon name="layers" /> Recurring error fingerprints <span class="muted small">(24h)</span></h2>
+      </div>
+      <div class="card-body mt-8">
+        <table class="table">
+          <thead><tr><th>Error</th><th>Service</th><th class="right">Count</th><th>Last seen</th></tr></thead>
+          <tbody>
+            @for (f of fingerprints(); track f.fingerprint) {
+              <tr class="clickable" (click)="openLogsFor(f)">
+                <td class="fp-cell">
+                  <div class="ellipsis strong small">{{ fmt.shortException(f.exceptionType) || 'Error' }}</div>
+                  <div class="ellipsis tiny muted mono" [title]="f.sampleMessage ?? ''">{{ f.template }}</div>
+                </td>
+                <td><span class="chip">{{ f.service }}</span></td>
+                <td class="right strong">{{ f.count }}</td>
+                <td class="small muted nowrap">{{ fmt.timeAgo(f.lastSeen) }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="4"><div class="empty">No errors in the last 24 hours.</div></td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Analyzer health -->
+    <div class="card">
+      <div class="card-header">
+        <h2><app-icon name="cpu" /> Analyzer host</h2>
+        <span class="hint">pipeline: {{ metrics()?.ingestion?.pipeline ?? '—' }} · up {{ fmt.duration(metrics()?.system?.uptimeSeconds) }}</span>
+      </div>
+      <div class="card-body grid grid-2">
+        @for (g of [
+          { label: 'CPU', icon: 'cpu', v: metrics()?.system?.cpuLoad },
+          { label: 'Memory', icon: 'memory', v: metrics()?.system?.memoryUsed },
+          { label: 'JVM heap', icon: 'layers', v: metrics()?.system?.heapUsed },
+          { label: 'Disk', icon: 'disk', v: metrics()?.system?.diskUsed }
+        ]; track g.label) {
+          <div class="stat gauge">
+            <span class="label"><app-icon [name]="g.icon" [size]="14" /> {{ g.label }}</span>
+            <span class="value">{{ fmt.pct(g.v, 0) }}</span>
+            <div class="bar"><span [class]="barClass(g.v)" [style.width.%]="(g.v ?? 0) * 100"></span></div>
+          </div>
+        }
+        <div class="kv small span-2">
+          <dt>Knowledge base</dt><dd>{{ metrics()?.knowledge?.embeddedChunks ?? 0 }} / {{ metrics()?.knowledge?.chunks ?? 0 }} chunks embedded</dd>
+          <dt>Embedding model</dt><dd class="mono">{{ metrics()?.ai?.embeddingModel ?? '—' }}</dd>
+          <dt>Live subscribers</dt><dd>{{ metrics()?.system?.liveSubscribers ?? 0 }}</dd>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

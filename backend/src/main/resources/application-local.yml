@@ -1,0 +1,14 @@
+# Local developer profile: embedded H2 (file-backed), in-process messaging, in-memory rate limiting.
+spring:
+  datasource:
+    url: jdbc:h2:file:${LOCAL_DB_PATH:./data/analyzer};MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;AUTO_SERVER=TRUE
+    username: sa
+    password: ""
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+
+app:
+  vector-store: in-memory

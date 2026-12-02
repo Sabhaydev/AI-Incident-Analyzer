@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: incident-analyzer
+    folder: Incident Analyzer
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,183 @@
+<div class="page">
+  <div class="page-header">
+    <div>
+      <h1>Log explorer</h1>
+      <p class="subtitle">Normalized, redacted events from every service. Malformed input is quarantined, never dropped.</p>
+    </div>
+    <div class="actions">
+      <label class="switch" title="Refresh automatically as new events arrive">
+        <input type="checkbox" [checked]="tail()" (change)="tail.set($any($event.target).checked)" />
+        <span class="track"></span> Live tail
+      </label>
+      @if (auth.canWrite()) {
+        <button class="btn primary" (click)="openUpload()"><app-icon name="upload" [size]="14" /> Ingest logs</button>
+      }
+    </div>
+  </div>
+
+  <div class="card flush">
+    <div class="tabs">
+      <button [class.active]="tab() === 'events'" (click)="tab.set('events')"><app-icon name="logs" [size]="14" /> Events <span class="count">{{ page()?.totalItems ?? 0 }}</span></button>
+      <button [class.active]="tab() === 'quarantine'" (click)="loadQuarantine()"><app-icon name="shield" [size]="14" /> Quarantine</button>
+    </div>
+
+    @if (tab() === 'events') {
+      <div class="toolbar">
+        <div class="search-box">
+          <app-icon name="search" [size]="14" />
+          <input [(ngModel)]="q" (keyup.enter)="search(0)" placeholder="Search message, exception or endpoint…" aria-label="Search" />
+        </div>
+        <select class="select" [(ngModel)]="serviceId" (ngModelChange)="search(0)" aria-label="Service">
+          <option value="">All services</option>
+          @for (s of services(); track s.id) { <option [value]="s.id">{{ s.name }}</option> }
+        </select>
+        <div class="segmented">
+          @for (r of ranges; track r.id) { <button [class.active]="range() === r.id" (click)="setRange(r.id)">{{ r.label }}</button> }
+        </div>
+        <button class="btn" (click)="search(0)"><app-icon name="refresh" [size]="14" /> Apply</button>
+      </div>
+      <div class="toolbar sub">
+        @for (l of levels; track l) {
+          <button class="level-chip" [class.on]="selectedLevels().includes(l)" (click)="toggleLevel(l)"><span [class]="'level ' + l">{{ l }}</span></button>
+        }
+        <label class="checkbox"><input type="checkbox" [(ngModel)]="only5xx" (change)="search(0)" /> HTTP 5xx only</label>
+        @if (traceId) { <span class="chip mono clickable" (click)="traceId = ''; search(0)" title="Remove filter">trace {{ traceId.slice(0, 12) }}… <app-icon name="x" [size]="11" /></span> }
+        @if (fingerprint) { <span class="chip mono clickable" (click)="fingerprint = ''; search(0)" title="Remove filter">fingerprint {{ fingerprint }} <app-icon name="x" [size]="11" /></span> }
+        <div class="grow"></div>
+        <button class="btn ghost sm" (click)="clearFilters()">Clear filters</button>
+      </div>
+
+      <div class="table-wrap log-table">
+        <table class="table">
+          <thead><tr><th style="width: 92px">Time</th><th style="width: 64px">Level</th><th>Service</th><th>Message</th><th>Status</th><th class="right">Latency</th><th>Trace</th></tr></thead>
+          <tbody>
+            @for (e of page()?.items ?? []; track e.id) {
+              <tr class="clickable" [class.selected]="selected()?.id === e.id" [class.flash]="freshIds().has(e.id)" [class.err-row]="e.level === 'ERROR' || e.level === 'FATAL'" (click)="selected.set(e)">
+                <td class="mono small nowrap" [title]="fmt.dateTime(e.timestamp)">{{ fmt.clock(e.timestamp) }}</td>
+                <td><span [class]="'level ' + e.level">{{ e.level }}</span></td>
+                <td class="small nowrap">{{ e.service }}</td>
+                <td class="msg-cell">
+                  <div class="ellipsis small">
+                    @if (e.exceptionType) { <span class="exc">{{ fmt.shortException(e.exceptionType) }}</span> }
+                    {{ e.message }}
+                  </div>
+                </td>
+                <td>@if (e.httpStatus) { <span class="chip mono" [class.bad]="e.httpStatus >= 500">{{ e.httpStatus }}</span> }</td>
+                <td class="right small mono">{{ e.latencyMs ? e.latencyMs + 'ms' : '' }}</td>
+                <td>@if (e.traceId) { <button class="linkish mono tiny" (click)="filterTrace(e.traceId, $event)" title="Show the whole trace">{{ e.traceId.slice(0, 8) }}</button> }</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="7"><div class="empty">@if (loading()) { <span class="spinner"></span> Loading… } @else { No events match these filters. }</div></td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if ((page()?.totalPages ?? 0) > 1) {
+        <div class="pager">
+          <span class="small muted">{{ page()!.totalItems }} events</span>
+          <div class="row">
+            <button class="btn sm" [disabled]="page()!.page === 0" (click)="search(page()!.page - 1)"><app-icon name="chevron-left" [size]="14" /></button>
+            <span class="small">Page {{ page()!.page + 1 }} of {{ page()!.totalPages }}</span>
+            <button class="btn sm" [disabled]="page()!.page + 1 >= page()!.totalPages" (click)="search(page()!.page + 1)"><app-icon name="chevron-right" [size]="14" /></button>
+          </div>
+        </div>
+      }
+    } @else {
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Received</th><th>Source</th><th>Reason</th><th>Payload (redacted)</th></tr></thead>
+          <tbody>
+            @for (q of quarantine()?.items ?? []; track q.id) {
+              <tr>
+                <td class="small nowrap">{{ fmt.timeAgo(q.receivedAt) }}</td>
+                <td><span class="chip">{{ q.source }}</span></td>
+                <td class="small"><span class="badge warn">{{ q.reason }}</span></td>
+                <td class="mono tiny payload"><div class="ellipsis" [title]="q.rawPayload ?? ''">{{ q.rawPayload }}</div></td>
+              </tr>
+            } @empty {
+              <tr><td colspan="4"><div class="empty"><span class="icon">✓</span>Nothing in quarantine — every event passed validation.</div></td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+</div>
+
+@if (selected(); as e) {
+  <div class="drawer-backdrop" (click)="selected.set(null)"></div>
+  <aside class="drawer" role="dialog" aria-label="Log event">
+    <header>
+      <div>
+        <div class="row"><span [class]="'level ' + e.level">{{ e.level }}</span><span class="strong">{{ e.service }}</span><span class="chip">{{ e.environment }}</span></div>
+        <div class="tiny muted mono mt-8">{{ fmt.dateTime(e.timestamp) }}</div>
+      </div>
+      <button class="btn ghost icon" (click)="selected.set(null)" aria-label="Close"><app-icon name="x" /></button>
+    </header>
+    <div class="body stack-lg">
+      <pre class="code">{{ e.message }}</pre>
+      @if (e.stackTrace) { <div><div class="section-title">Stack trace</div><pre class="code">{{ e.stackTrace }}</pre></div> }
+      <dl class="kv">
+        @if (e.exceptionType) { <dt>Exception</dt><dd class="mono">{{ e.exceptionType }}</dd> }
+        @if (e.httpStatus) { <dt>HTTP status</dt><dd>{{ e.httpStatus }}</dd> }
+        @if (e.endpoint) { <dt>Endpoint</dt><dd class="mono">{{ e.endpoint }}</dd> }
+        @if (e.latencyMs) { <dt>Latency</dt><dd>{{ e.latencyMs }} ms</dd> }
+        @if (e.traceId) { <dt>Trace</dt><dd><button class="linkish mono" (click)="filterTrace(e.traceId!)">{{ e.traceId }} <app-icon name="filter" [size]="11" /></button></dd> }
+        @if (e.requestId) { <dt>Request</dt><dd class="mono">{{ e.requestId }}</dd> }
+        @if (e.host) { <dt>Host</dt><dd class="mono">{{ e.host }}</dd> }
+        @if (e.container) { <dt>Container</dt><dd class="mono">{{ e.container }}</dd> }
+        <dt>Fingerprint</dt><dd><button class="linkish mono" (click)="filterFingerprint(e.fingerprint)">{{ e.fingerprint }} <app-icon name="filter" [size]="11" /></button></dd>
+        <dt>Event id</dt><dd class="mono">{{ e.eventId }} <button class="btn ghost sm icon" (click)="copy(e.eventId)" aria-label="Copy"><app-icon name="copy" [size]="12" /></button></dd>
+        @for (m of metaEntries(e.metadata); track m[0]) { <dt>{{ m[0] }}</dt><dd class="mono">{{ m[1] }}</dd> }
+      </dl>
+    </div>
+  </aside>
+}
+
+@if (uploadOpen()) {
+  <div class="modal-backdrop" (click)="uploadOpen.set(false)">
+    <div class="modal wide" (click)="$event.stopPropagation()" role="dialog" aria-label="Ingest logs">
+      <header class="row between"><h2>Ingest logs</h2>
+        <div class="segmented">
+          <button [class.active]="uploadMode === 'file'" (click)="uploadMode = 'file'">Upload file</button>
+          <button [class.active]="uploadMode === 'json'" (click)="uploadMode = 'json'">Paste JSON</button>
+        </div>
+      </header>
+      <div class="body">
+        @if (uploadMode === 'file') {
+          <label class="dropzone">
+            <input type="file" accept=".log,.txt,.json,.jsonl,.ndjson" (change)="onFile($event)" />
+            <app-icon name="upload" [size]="22" />
+            <span class="strong">{{ uploadFile?.name ?? 'Choose a log file' }}</span>
+            <span class="tiny muted">JSON array, JSON lines, logfmt, or "&lt;timestamp&gt; &lt;LEVEL&gt; [service] message" text. Multi-line stack traces are joined.</span>
+          </label>
+          <div class="grid grid-2">
+            <div class="field"><label>Default service (if lines omit it)</label><input class="input" [(ngModel)]="uploadService" placeholder="e.g. payment-service" /></div>
+            <div class="field"><label>Environment</label><input class="input" [(ngModel)]="uploadEnv" /></div>
+          </div>
+        } @else {
+          <div class="field">
+            <label>JSON event or array of events</label>
+            <textarea class="textarea mono json" [(ngModel)]="jsonText" spellcheck="false"></textarea>
+            <span class="tiny muted">Field names are flexible: timestamp/@timestamp/ts, level/severity, service/app, message/msg, traceId/trace_id, status/httpStatus…</span>
+          </div>
+        }
+        @if (uploadResult(); as r) {
+          <div class="banner" [class.accent]="!r.rejected" [class.warn]="r.rejected > 0">
+            <app-icon [name]="r.rejected ? 'alert' : 'check'" />
+            <div>
+              <div><span class="strong">{{ r.accepted }}</span> accepted · {{ r.duplicates }} duplicates · {{ r.rejected }} quarantined (of {{ r.received }})</div>
+              @for (rej of r.rejections.slice(0, 5); track rej.index) { <div class="tiny muted">#{{ rej.index }}: {{ rej.reason }}</div> }
+            </div>
+          </div>
+        }
+      </div>
+      <footer>
+        <button class="btn" (click)="uploadOpen.set(false)">Close</button>
+        <button class="btn primary" [disabled]="uploading() || (uploadMode === 'file' && !uploadFile)" (click)="submitUpload()">
+          @if (uploading()) { <span class="spinner"></span> } Ingest
+        </button>
+      </footer>
+    </div>
+  </div>
+}
